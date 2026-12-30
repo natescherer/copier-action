@@ -54,6 +54,61 @@ All outputs are namespaced by the subcommand that produced them.
 
 ---
 
+## Private Templates
+
+The action runs `git` to read the template's tags, with whatever credentials the job
+gives Git. A workflow's `GITHUB_TOKEN` reads only its own repository, so a template in
+another private repository needs a token of its own. Give Git that token before the
+action runs, through
+[command-scope Git config](https://git-scm.com/docs/git-config#ENVIRONMENT) in the job's
+environment.
+
+This example signs in as a GitHub App with **Contents: Read-only** access to the
+template's repository, installed on the template's owner, and stores its client ID and
+private key as the `TEMPLATE_APP_CLIENT_ID` and `TEMPLATE_APP_PRIVATE_KEY` secrets. One
+app serves repositories under any owner. Replace `my-org` and `my-template` with the
+template's owner and repository:
+
+```yaml
+steps:
+  - name: Checkout Repository
+    uses: actions/checkout@v6
+    with:
+      fetch-depth: 0 # Ensures tags are checked out
+      # Git would send GITHUB_TOKEN alongside the template's token.
+      persist-credentials: false
+  - name: Get Template Token
+    id: template-token
+    uses: actions/create-github-app-token@v3
+    with:
+      client-id: ${{ secrets.TEMPLATE_APP_CLIENT_ID }}
+      private-key: ${{ secrets.TEMPLATE_APP_PRIVATE_KEY }}
+      owner: my-org
+      repositories: my-template
+      permission-contents: read
+  - name: Give Git the Template Token
+    shell: bash
+    env:
+      TOKEN: ${{ steps.template-token.outputs.token }}
+    run: |
+      auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+      echo "::add-mask::$auth"
+      {
+        echo "GIT_CONFIG_COUNT=1"
+        echo "GIT_CONFIG_KEY_0=http.https://github.com/my-org/.extraheader"
+        echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
+      } >> "$GITHUB_ENV"
+  - name: Check for Copier Template Updates
+    id: copier
+    uses: natescherer/copier-action@v0
+    with:
+      subcommand: check-update
+```
+
+The `base64 -w0` flag is GNU's; on a macOS runner, use `base64` alone.
+
+---
+
 ## Examples
 
 ### Alerting when a repo's template has been updated
